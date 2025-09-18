@@ -29,6 +29,12 @@ const router = createRouter({
       name: 'mypage',
       component: () => import('../views/MyPageView.vue'),
       meta: { requiresAuth: true }
+    },
+    {
+      path: '/monitoring',
+      name: 'monitoring',
+      component: () => import('../views/MonitoringView.vue'),
+      meta: { requiresAuth: true }
     }
   ]
 })

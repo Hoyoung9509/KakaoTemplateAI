@@ -1,11 +1,16 @@
 """
 알림톡 템플릿 검증 라우터
 """
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Request
 from fastapi.responses import JSONResponse
 from typing import Dict, Any, List
 import traceback
 import logging
+
+# 모니터링 시스템 임포트
+from monitoring.request_tracking_middleware import get_trace_id_from_request, log_step
+from monitoring.validation_logger import ValidationLogger, semantic_validation_monitor
+from monitoring.monitoring_service import ValidationStage
 
 try:
     from ..services.alimtalk_service import AlimtalkValidationService

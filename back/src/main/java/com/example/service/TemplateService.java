@@ -45,13 +45,18 @@ public class TemplateService {
     @Transactional
     public TemplateValidationResponseDto validateTemplate(TemplateValidationRequestDto requestDto, UserDto currentUser) {
         try {
-            log.info("템플릿 검증 시작: {}", requestDto.getTemplateContent().substring(0, Math.min(50, requestDto.getTemplateContent().length())));
-            
+            log.info("📋 템플릿 검증 시작 - 사용자: {}({}), 템플릿 길이: {}자",
+                    currentUser.getUserName(), currentUser.getEmail(), requestDto.getTemplateContent().length());
+            log.info("🔍 검증 대상 템플릿 미리보기: {}",
+                    requestDto.getTemplateContent().substring(0, Math.min(100, requestDto.getTemplateContent().length())));
+
             // AI 서버로 검증 요청
             Map<String, Object> validationRequest = new HashMap<>();
             validationRequest.put("user_input", requestDto.getTemplateContent());
             validationRequest.put("variables", requestDto.getVariables());
-            
+
+            log.info("🚀 AI 서버로 검증 요청 전송 중...");
+
             // AI 서버 검증 호출 (실제로는 AIService를 통해 호출)
             Map<String, Object> aiValidationResult = aiService.validateTemplateWithFastAPI(validationRequest);
             

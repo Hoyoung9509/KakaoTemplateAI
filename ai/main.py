@@ -8,6 +8,10 @@ from pydantic import BaseModel
 from typing import List, Optional
 import os
 from routers import ai_routes
+
+# 모니터링 시스템 임포트
+from monitoring.request_tracking_middleware import RequestTrackingMiddleware
+from monitoring import monitoring_routes
 # 로깅 안되서 넣음
 # import logging
 #
@@ -22,7 +26,7 @@ from routers import ai_routes
 
 app = FastAPI(
     title="AI Service API",
-    description="FastAPI + ChromaDB + OpenAI + Hugging Face AI 서비스\n\n포함된 서비스:\n- 기본 AI 서비스\n- 알림톡 템플릿 검증 시스템",
+    description="FastAPI + ChromaDB + OpenAI + Hugging Face AI 서비스\n\n포함된 서비스:\n- 기본 AI 서비스\n- 알림톡 템플릿 검증 시스템\n- 개발자 모니터링 대시보드",
     version="1.0.0"
 )
 
@@ -35,8 +39,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# 모니터링 미들웨어 추가
+app.add_middleware(RequestTrackingMiddleware)
+
 # 라우터 등록
 app.include_router(ai_routes.router)
+app.include_router(monitoring_routes.router)
 
 # 알림톡 검증 라우터 추가
 try:
