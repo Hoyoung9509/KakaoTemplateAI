@@ -12,7 +12,7 @@
           <div class="left-panel">
             <!-- 채팅 이력 표시 영역 -->
             <div class="chat-history-container">
-              <div class="chat-history">
+              <div class="chat-history" ref="chatHistoryRef">
                 <template v-for="(message, index) in chatHistory" :key="index">
                   <div :class="['chat-message', message.type]">
                     <div class="message-content">{{ message.content }}</div>
@@ -21,7 +21,7 @@
                   
                   <!-- 해당 메시지 다음에 버전 버튼 표시 -->
                   <div 
-                    v-for="version in versions.filter(v => v.messageIndex === index)" 
+                    v-for="version in versions.filter((v: any) => v.messageIndex === index)" 
                     :key="`version-${version.number}`"
                     class="version-creation-point"
                   >
@@ -82,12 +82,11 @@
                   :template-content="templateContent"
                   :show-variables="showVariables"
                   :variables="editedVariables"
-                  :is-modifying="isModifying"
+                  :is-modifying="false"
                   :is-rejected="isRejected"
                   :rejected-variables="rejectedVariables"
                   @variable-click="handleVariableClick"
                   @update-variables="updateVariables"
-                  @reject-template="rejectTemplate"
                   @submit-template="submitTemplate"
                 />
               </div>
@@ -99,7 +98,7 @@
                   :current-variable="currentVariable"
                   :alternatives="currentAlternatives"
                   :rejected-variables="rejectedVariables"
-                  :validation-error="currentValidationError"
+                  :validation-errors="currentVariable ? currentValidationError : validationErrors"
                   :validation-stage="validationStage"
                   @close="closeRejectionSidebar"
                   @variable-click="handleVariableClick"
@@ -112,11 +111,17 @@
             <div class="action-buttons-container">
               <div class="correction-count">남은 정정 횟수: {{ remainingCorrections }}/{{ maxCorrections }}</div>
               <div class="action-buttons">
-                <button class="btn-modify" @click="toggleModification">
-                  {{ isModifying ? '수정 완료' : '사용자 수정' }}
+                <button 
+                  class="btn-submit" 
+                  @click="submitTemplate"
+                  :disabled="isValidating"
+                >
+                  <span v-if="!isValidating">제출하기</span>
+                  <span v-else class="loading-content">
+                    <span class="spinner"></span>
+                    검증 중...
+                  </span>
                 </button>
-                <button class="btn-reject" @click="rejectTemplate">반려하기</button>
-                <button class="btn-submit" @click="submitTemplate">제출하기</button>
               </div>
             </div>
           </div>
@@ -129,7 +134,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import HeaderComponent from '@/components/HeaderComponent.vue'
 import KakaoPreviewComponent from '@/components/KakaoPreviewComponent.vue'
@@ -138,12 +143,15 @@ import { templateApi } from '@/api'
 
 const router = useRouter()
 
+// 컴포넌트 refs
+const chatHistoryRef = ref<HTMLElement | null>(null)
+
 const showVariables = ref(true)
 const showRejectionSidebar = ref(false)
 const isRejected = ref(false)
 const currentVariable = ref('')
 const currentAlternatives = ref<any[]>([])
-const isModifying = ref(false)
+// 사용자 직접 수정 기능 제거
 const rejectedVariables = ref<string[]>([])
 const validationErrors = ref<any[]>([])
 const currentValidationError = ref<any>(null)
@@ -152,6 +160,7 @@ const validationStage = ref<string>('') // 검증 단계 정보 추가
 // 생성된 템플릿 데이터
 const generatedTemplate = ref<any>(null)
 const templateContent = ref('')
+const templateTitle = ref('')
 const templateVariables = ref<any[]>([])
 const templateCategory = ref('')
 const templateCategoryId = ref<number>(11) // 기본값: 기타
@@ -162,53 +171,128 @@ const chatInput = ref('')
 const currentVersion = ref(1)
 const chatHistory = ref<any[]>([])
 const isGenerating = ref(false)
+const isValidating = ref(false) // 검증 중 상태 추가
 
-// 정정 횟수 관리
+// 정정 횟수 관리 - 세션 기반
 const maxCorrections = 3
-const remainingCorrections = ref(maxCorrections)
+const remainingCorrections = ref(maxCorrections) // 초기값을 maxCorrections로 설정, onMounted에서 세션 값으로 업데이트됨
+
+// 세션 키 생성 함수
+const getSessionKey = () => {
+  // 항상 'template_modifications_new'를 사용하여 일관성 보장
+  return 'template_modifications_new'
+}
+
+// 세션에서 남은 수정 횟수 가져오기
+const getRemainingModifications = () => {
+  try {
+    const key = getSessionKey()
+    const storedValue = sessionStorage.getItem(key)
+    console.log(`세션에서 ${key} 키로 가져온 값:`, storedValue)
+    
+    if (storedValue === null || storedValue === undefined) {
+      // 세션에 값이 없으면 기본값 3으로 설정하고 반환
+      console.log('세션에 값이 없어서 기본값 3으로 설정')
+      sessionStorage.setItem(key, maxCorrections.toString())
+      return maxCorrections
+    }
+    
+    const count = parseInt(storedValue, 10)
+    if (isNaN(count) || count < 0) {
+      console.log('유효하지 않은 값이므로 기본값 3으로 설정')
+      sessionStorage.setItem(key, maxCorrections.toString())
+      return maxCorrections
+    }
+    
+    console.log(`세션에서 가져온 정정 횟수: ${count}`)
+    return count
+  } catch (error) {
+    console.error('세션에서 정정 횟수를 가져오는 중 오류:', error)
+    // 오류 발생 시 기본값 반환
+    const key = getSessionKey()
+    sessionStorage.setItem(key, maxCorrections.toString())
+    return maxCorrections
+  }
+}
+
+// 수정 횟수 감소
+const decrementModificationCount = () => {
+  try {
+    const key = getSessionKey()
+    const currentCount = remainingCorrections.value
+    const newCount = Math.max(0, currentCount - 1)
+    sessionStorage.setItem(key, newCount.toString())
+    return newCount
+  } catch (error) {
+    console.error('정정 횟수 감소 중 오류:', error)
+    return 0
+  }
+}
+
+
+// 수정 횟수 리셋 테스트 함수들 (개발자 도구에서 사용) resetModifications() -> 3으로 리셋
+const testResetModifications = () => {
+  const key = getSessionKey()
+  sessionStorage.setItem(key, '3')
+  remainingCorrections.value = 3
+  console.log('✅ 수정 횟수를 3으로 리셋했습니다.')
+}
+
+const testSetModifications = (count: number) => {
+  const key = getSessionKey()
+  sessionStorage.setItem(key, count.toString())
+  remainingCorrections.value = count
+  console.log(`✅ 수정 횟수를 ${count}로 설정했습니다.`)
+}
+
+// 전역으로 노출 (개발자 도구에서 사용 가능)
+if (typeof window !== 'undefined') {
+  ;(window as any).resetModifications = testResetModifications
+  ;(window as any).setModifications = testSetModifications
+}
 
 // 버전 관리
 const versions = ref([
-  { number: 1, template: '기본 템플릿', messageIndex: 0 }
+  { number: 1, template: '기본 템플릿', messageIndex: 0, templateContent: '', templateTitle: '' }
 ])
 
+// 각 버전의 템플릿 내용 저장
+const versionTemplates = ref<Record<number, { content: string, title: string, variableList: string[] }>>({})
+
 // 사용자가 수정할 수 있는 변수 값들
-const editedVariables = ref<Record<string, string>>({
-  recipient: '홍길동',
-  sender: '저희 회사',
-  couponName: '신규 가입 축하 쿠폰',
-  expiryDate: '2024년 12월 31일까지',
-  additionalMessage: '문의 사항은 언제든 편하게 연락주세요.'
-})
+const editedVariables = ref<Record<string, string>>({})
 
 // 컴포넌트 마운트 시 생성된 템플릿 데이터 로드
 onMounted(() => {
+  // 먼저 수정 횟수를 세션에서 가져와서 설정
+  const sessionCorrections = getRemainingModifications()
+  remainingCorrections.value = sessionCorrections
+  
   const savedTemplate = sessionStorage.getItem('generatedTemplate')
   if (savedTemplate) {
     try {
       generatedTemplate.value = JSON.parse(savedTemplate)
       templateContent.value = generatedTemplate.value.templateContent
+      templateTitle.value = generatedTemplate.value.templateTitle || ''
       templateVariables.value = generatedTemplate.value.variables
       templateCategory.value = generatedTemplate.value.category
       // templateCategoryId는 더 이상 사용되지 않지만, 혹시 모를 오류 방지를 위해 기본값 설정
       templateCategoryId.value = 11 
       userMessage.value = generatedTemplate.value.userMessage
       
-      // 변수 값 초기화
+      // 변수 값 초기화 (showVariables가 true이므로 변수값 설정)
       const initialVariables: Record<string, string> = {}
       templateVariables.value.forEach((variable: any) => {
-        // 변수명을 한글로 변환하여 더 친숙하게 표시
-        const koreanNames: Record<string, string> = {
-          'recipient': '수신자',
-          'sender': '발신자',
-          'couponName': '쿠폰명',
-          'expiryDate': '사용기한',
-          'additionalMessage': '추가 메시지'
-        }
-        const displayName = koreanNames[variable] || variable
-        initialVariables[variable] = `${displayName} 값`
+        initialVariables[variable] = `${variable} 값`
       })
       editedVariables.value = initialVariables
+      
+      // 버전 1에 초기 템플릿 저장
+      versionTemplates.value[1] = {
+        content: templateContent.value,
+        title: templateTitle.value,
+        variableList: templateVariables.value
+      }
       
       // 채팅 히스토리 초기화 - 템플릿 생성 시 입력한 메시지를 첫 메시지로 설정
       const now = new Date()
@@ -230,60 +314,15 @@ onMounted(() => {
       console.log('생성된 템플릿 로드됨:', generatedTemplate.value)
     } catch (error) {
       console.error('템플릿 데이터 파싱 실패:', error)
-      router.push('/template/create')
+      router.push('/')
     }
   } else {
     // 생성된 템플릿이 없으면 생성 페이지로 리다이렉트
-    router.push('/template/create')
+    router.push('/')
   }
 })
+ 
 
-
-
-// 추천 데이터
-const recommendations = ref([
-  {
-    placeholder: '이 영역을 어케 처리하지?',
-    status: 'pending'
-  }
-])
-
-// 변수별 대안 데이터
-const variableAlternatives = {
-  '수신자': [
-    { text: '고객', selected: false },
-    { text: '회원', selected: false },
-    { text: '사용자', selected: false }
-  ],
-  '발신 스페이스': [
-    { text: '저희 회사', selected: false },
-    { text: '저희 팀', selected: false },
-    { text: '저희', selected: false }
-  ],
-  '쿠폰명': [
-    { text: '할인 쿠폰', selected: false },
-    { text: '특별 혜택', selected: false },
-    { text: '프로모션 쿠폰', selected: false }
-  ],
-  '사용기한': [
-    { text: '유효기간', selected: false },
-    { text: '사용 가능 기간', selected: false },
-    { text: '만료일', selected: false }
-  ],
-  '추가 메시지': [
-    { text: '문의사항이 있으시면 언제든 연락주세요.', selected: false },
-    { text: '궁금한 점이 있으시면 편하게 문의해주세요.', selected: false },
-    { text: '도움이 필요하시면 언제든 연락주세요.', selected: false }
-  ]
-}
-
-// 반려하기
-const rejectTemplate = () => {
-  isRejected.value = true
-  showRejectionSidebar.value = true
-  // 모든 변수를 반려된 것으로 설정 (테스트용)
-  rejectedVariables.value = ['수신자', '발신 스페이스', '쿠폰명', '사용기한', '추가 메시지']
-}
 
 // 변수 클릭 처리
 const handleVariableClick = (variableName: string) => {
@@ -292,35 +331,37 @@ const handleVariableClick = (variableName: string) => {
     currentVariable.value = variableName
     
     // 해당 변수에 대한 검증 오류 찾기
-    const variableErrors = validationErrors.value.filter(error => error.variableName === variableName)
-    currentValidationError.value = variableErrors.length > 0 ? variableErrors[0] : null
+    const variableErrors = validationErrors.value.filter(error => 
+      error.variable_name === variableName || 
+      (error.reason && error.reason.includes(variableName))
+    )
     
-    // 대안 정보 설정 (기본값 또는 백엔드에서 받은 대안)
-    currentAlternatives.value = JSON.parse(JSON.stringify(variableAlternatives[variableName as keyof typeof variableAlternatives] || []))
+    if (variableErrors.length > 0) {
+      const error = variableErrors[0]
+      currentValidationError.value = {
+        variableName: variableName,
+        errorMessage: error.reason,
+        errorType: error.rule_type,
+        validationStage: error.stage,
+        rule: error.rule,
+        suggestion: error.suggestion,
+        severity: error.severity
+      }
+    } else {
+      currentValidationError.value = null
+    }
+    
+    // 대안 정보 설정 (백엔드에서 받은 대안)
+    currentAlternatives.value = []
     showRejectionSidebar.value = true
-  } else if (isModifying.value) {
-    // 수정 모드에서 변수 클릭 시 - 직접 편집 가능하도록 처리
-    console.log(`변수 "${variableName}" 편집 시작`)
-    // KakaoPreviewComponent에서 직접 편집이 가능하도록 처리됨
   }
 }
 
-// 대안 선택
-const selectAlternative = (alternative: any) => {
-  // 다른 대안들의 선택 해제
-  currentAlternatives.value.forEach(alt => {
-    if (alt !== alternative) {
-      alt.selected = false
-    }
-  })
-  // 현재 대안 선택/해제
-  alternative.selected = !alternative.selected
-}
+
 
 // 선택한 대안 적용
 const applySelectedAlternative = (alternative: any) => {
-  // 여기서 실제 텍스트를 대체하는 로직을 구현할 수 있습니다
-  console.log(`${currentVariable.value}를 "${alternative.text}"로 대체`)
+  console.log(`대안 적용: ${currentVariable.value}를 "${alternative.text}"로 대체`)
   
   // 반려된 변수 목록에서 제거
   const index = rejectedVariables.value.indexOf(currentVariable.value)
@@ -332,10 +373,11 @@ const applySelectedAlternative = (alternative: any) => {
   if (rejectedVariables.value.length === 0) {
     isRejected.value = false
     showRejectionSidebar.value = false
+  } else {
+    // 다른 반려된 변수가 있으면 첫 번째로 이동
+    currentVariable.value = ''
+    currentAlternatives.value = []
   }
-  
-  currentVariable.value = ''
-  currentAlternatives.value = []
 }
 
 // 반려 사이드바 닫기
@@ -349,42 +391,72 @@ const closeRejectionSidebar = () => {
   currentValidationError.value = null
 }
 
-// 수정 모드 토글
-const toggleModification = () => {
-  isModifying.value = !isModifying.value
-  
-  if (isModifying.value) {
-    // 수정 모드 진입 시 사용자에게 안내
-    console.log('수정 모드 활성화: 변수 부분을 클릭하여 편집할 수 있습니다.')
-  } else {
-    // 수정 모드 종료 시 변경사항 저장
-    console.log('수정 모드 비활성화: 변경사항이 저장되었습니다.')
-  }
-}
-
 // 변수 업데이트
 const updateVariables = (newVariables: any) => {
   editedVariables.value = { ...newVariables }
+  
+    // 강제로 리렌더링을 위해 nextTick 사용
+    nextTick(() => {
+      // 변수 업데이트 완료
+    })
 }
 
-// 수정된 버전 표시
-const showModifiedVersion = () => {
-  // 여기에 수정된 버전을 보여주는 로직을 구현할 수 있습니다
-  console.log('수정된 버전 표시')
-  // 예: 모달 열기, 다른 템플릿 표시 등
-}
+// 변수 토글 상태 변경 감지
+watch(showVariables, (newValue) => {
+  if (newValue && templateVariables.value.length > 0) {
+    // 변수 토글을 활성화했을 때 변수값 설정
+    const initialVariables: Record<string, string> = {}
+      templateVariables.value.forEach((variable: any) => {
+      initialVariables[variable.name] = `${variable.name} 값`
+    })
+    editedVariables.value = initialVariables
+  }
+})
+
+// 채팅 히스토리 변경 감지하여 자동 스크롤
+watch(chatHistory, () => {
+  scrollToBottom()
+}, { deep: true })
+
 
 // 템플릿 제출
 const submitTemplate = async () => {
+  if (isValidating.value) return // 이미 검증 중이면 중복 실행 방지
+  
+  isValidating.value = true // 검증 시작
   try {
     console.log('템플릿 검증 요청 시작')
     
+    // 제출 전 변수 맵 보정: 비어있으면 현재 템플릿 변수로 기본값 구성
+    if (!editedVariables.value || Object.keys(editedVariables.value).length === 0) {
+      const fallback: Record<string, string> = {}
+        if (Array.isArray(templateVariables.value) && templateVariables.value.length > 0) {
+          templateVariables.value.forEach((variableName: string) => {
+          fallback[variableName] = `${variableName} 값`
+        })
+      } else if (templateContent.value) {
+        // 변수 배열이 비어 있으면 템플릿 본문에서 변수 패턴을 파싱해 기본값 구성
+        const patterns = [/\{\{([^}]+)\}\}/g, /#\{([^}]+)\}/g]
+        const found = new Set<string>()
+        patterns.forEach((re) => {
+          let m
+          while ((m = re.exec(templateContent.value)) !== null) {
+            const name = (m[1] || '').trim()
+            if (name) found.add(name)
+          }
+        })
+        found.forEach((name) => { fallback[name] = `${name} 값` })
+      }
+      editedVariables.value = fallback
+    }
+
     // 백엔드로 템플릿 검증 요청
     const response = await templateApi.validateTemplate(
       templateContent.value,
       editedVariables.value,
       templateCategory.value,
-      userMessage.value
+      userMessage.value,
+      templateTitle.value
     )
     
     console.log('템플릿 검증 응답:', response.data)
@@ -402,16 +474,42 @@ const submitTemplate = async () => {
       console.log('템플릿 검증 실패:', response.data.message)
       console.log('전체 검증 응답:', response.data)
       
-      // 백엔드에서 전달된 반려된 변수들 사용
-      const rejectedVars = response.data.rejectedVariables || []
-      const errors = response.data.validationErrors || []
-      const stage = response.data.validationStage || '알 수 없음'
-      console.log('반려된 변수들:', rejectedVars)
-      console.log('검증 오류 상세:', errors)
+      // 백엔드에서 전달된 상세한 검증 결과 처리
+      const validationResults = response.data.validation_results || []
+      const stage = response.data.validationStage || '1차 검증'
+      
+      console.log('검증 결과:', validationResults)
       console.log('검증 단계:', stage)
       
-      rejectedVariables.value = rejectedVars
-      validationErrors.value = errors
+      // 검증 결과에서 반려된 변수들과 상세 정보 추출
+      const rejectedVars: string[] = []
+      const detailedErrors: any[] = []
+      
+      validationResults.forEach((result: any) => {
+        if (result.details && result.details.validation_details) {
+          result.details.validation_details.forEach((detail: any) => {
+            // 변수 관련 오류인 경우 반려된 변수 목록에 추가
+            if (detail.variable_name && detail.severity === 'error') {
+              rejectedVars.push(detail.variable_name)
+            }
+            
+            // 모든 상세 오류 정보 저장
+            detailedErrors.push({
+              rule_type: detail.rule_type,
+              rule: detail.rule,
+              reason: detail.reason,
+              suggestion: detail.suggestion,
+              severity: detail.severity,
+              variable_name: detail.variable_name || null,
+              stage: result.stage || '1차 검증'
+            })
+          })
+        }
+      })
+      
+      // 중복 제거
+      rejectedVariables.value = [...new Set(rejectedVars)]
+      validationErrors.value = detailedErrors
       validationStage.value = stage
       isRejected.value = true
       showRejectionSidebar.value = true
@@ -422,12 +520,20 @@ const submitTemplate = async () => {
   } catch (error) {
     console.error('템플릿 검증 실패:', error)
     alert('템플릿 검증 중 오류가 발생했습니다. 다시 시도해주세요.')
+  } finally {
+    isValidating.value = false // 검증 완료
   }
 }
 
 // 채팅 메시지 전송
 const sendMessage = async () => {
   if (!chatInput.value.trim() || isGenerating.value) return
+  
+  // 수정 횟수 확인
+  if (remainingCorrections.value <= 0) {
+    alert('수정 횟수를 모두 사용했습니다. 더 이상 수정할 수 없습니다.')
+    return
+  }
   
   const now = new Date()
   const timeString = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`
@@ -440,63 +546,112 @@ const sendMessage = async () => {
   }
   chatHistory.value.push(userMessage)
   
+  // 사용자 메시지 추가 후 자동 스크롤
+  scrollToBottom()
+  
   const currentMessage = chatInput.value
   chatInput.value = ''
   isGenerating.value = true
   
   try {
-    // 정정 횟수 감소
-    remainingCorrections.value--
+    // 수정 횟수 감소 (성공 시에만)
+    const newRemainingCount = decrementModificationCount()
+    remainingCorrections.value = newRemainingCount
     
-    // AI 서버에 템플릿 수정 요청
+    // 백엔드 API를 통해 AI 서버에 템플릿 수정 요청
+    // editedVariables를 string[] 형태로 변환
+    const variableList = Object.keys(editedVariables.value)
+    
     const response = await templateApi.modifyTemplate(
       templateContent.value,
+      templateTitle.value,
       currentMessage,
+      variableList,
+      templateCategory.value,
       chatHistory.value
     )
     
-    // AI 응답 추가
+    // AI 응답 추가 - 설명만 표시 (수정된 템플릿은 미리보기에서 확인)
+    const explanation = response.data.explanation || '템플릿을 수정했습니다.'
+    
     const botMessage = {
       type: 'bot',
-      content: response.data.explanation,
+      content: explanation,
       time: timeString
     }
     chatHistory.value.push(botMessage)
     
-    // 템플릿 업데이트
-    templateContent.value = response.data.modified_template
-    templateVariables.value = response.data.variables
+    // 봇 응답 추가 후 자동 스크롤
+    scrollToBottom()
     
-    // 변수 값 업데이트
-    const updatedVariables: Record<string, string> = {}
-    response.data.variables.forEach((variable: any) => {
-      const koreanNames: Record<string, string> = {
-        'recipient': '수신자',
-        'sender': '발신자',
-        'couponName': '쿠폰명',
-        'expiryDate': '사용기한',
-        'additionalMessage': '추가 메시지'
-      }
-      const displayName = koreanNames[variable.name] || variable.name
-      updatedVariables[variable.name] = `${displayName} 값`
+    // 템플릿 업데이트
+    const newTemplateContent = response.data.modified_template || response.data.template_text || templateContent.value
+    const templateChanged = newTemplateContent !== templateContent.value
+    templateContent.value = newTemplateContent
+    // 변수 처리 - 백엔드에서 variables 필드 사용
+    if (response.data.variables && Array.isArray(response.data.variables)) {
+      templateVariables.value = response.data.variables.map((variable: any) => 
+        variable.name || variable // 문자열 배열로 변환
+      )
+    } else if (response.data.metadata && response.data.metadata.variablesDetected) {
+      templateVariables.value = response.data.metadata.variablesDetected
+    } else {
+      // 응답 변수 비어 있으면 본문에서 파싱하여 변수 배열 생성
+      const patterns = [/\{\{([^}]+)\}\}/g, /#\{([^}]+)\}/g]
+      const found = new Set<string>()
+      patterns.forEach((re) => {
+        let m
+        while ((m = re.exec(templateContent.value)) !== null) {
+          const name = (m[1] || '').trim()
+          if (name) found.add(name)
+        }
+      })
+      templateVariables.value = Array.from(found) // 문자열 배열로 변환
+    }
+    // 제목 업데이트 (응답에 제목이 있다면)
+    if (response.data.template_title) {
+      templateTitle.value = response.data.template_title
+    }
+    
+    // 변수 목록 업데이트: 응답 변수(없으면 파싱 결과) 기준으로 기본값 세팅
+    const rebuilt: Record<string, string> = {}
+    const sourceVars = (Array.isArray(response.data.variables) && response.data.variables.length > 0)
+      ? response.data.variables.map((variable: any) => variable.name || variable)
+      : templateVariables.value
+    sourceVars.forEach((variableName: string) => {
+      rebuilt[variableName] = variableName
     })
-    editedVariables.value = updatedVariables
+    editedVariables.value = rebuilt
     
     // 새 버전 생성
     const newVersionNumber = versions.value.length + 1
     versions.value.push({
       number: newVersionNumber,
       template: `버전 ${newVersionNumber} 템플릿`,
-      messageIndex: chatHistory.value.length - 1
+      messageIndex: chatHistory.value.length - 1,
+      templateContent: templateContent.value,
+      templateTitle: templateTitle.value
     })
     
-    console.log('템플릿 수정 완료:', response.data)
+    // 새 버전의 템플릿 내용 저장
+    versionTemplates.value[newVersionNumber] = {
+      content: templateContent.value,
+      title: templateTitle.value,
+      variableList: templateVariables.value
+    }
+    
+    // 새 버전을 현재 선택된 버전으로 설정
+    currentVersion.value = newVersionNumber
     
   } catch (error) {
     console.error('템플릿 수정 실패:', error)
     
-    // 오류 발생 시 정정 횟수 복원
-    remainingCorrections.value++
+    // 오류 발생 시 수정 횟수 복원
+    const key = getSessionKey()
+    const currentCount = remainingCorrections.value
+    const restoredCount = Math.min(maxCorrections, currentCount + 1)
+    sessionStorage.setItem(key, restoredCount.toString())
+    remainingCorrections.value = restoredCount
     
     // 오류 메시지 추가
     const errorMessage = {
@@ -505,6 +660,9 @@ const sendMessage = async () => {
       time: timeString
     }
     chatHistory.value.push(errorMessage)
+    
+    // 오류 메시지 추가 후 자동 스크롤
+    scrollToBottom()
   } finally {
     isGenerating.value = false
   }
@@ -512,27 +670,56 @@ const sendMessage = async () => {
 
 // 버전 선택
 const selectVersion = (versionNumber: number) => {
+  // 이미 선택된 버전이면 아무것도 하지 않음
+  if (currentVersion.value === versionNumber) {
+    return
+  }
+  
   currentVersion.value = versionNumber
-  console.log(`버전 ${versionNumber} 선택됨`)
-  // 여기서 해당 버전의 템플릿을 미리보기에 표시하는 로직 추가 가능
+  
+  // 해당 버전의 템플릿 내용으로 업데이트
+  const versionTemplate = versionTemplates.value[versionNumber]
+  if (versionTemplate) {
+    templateContent.value = versionTemplate.content
+    templateTitle.value = versionTemplate.title
+    templateVariables.value = versionTemplate.variableList
+    
+    // 변수 값 초기화
+    const initialVariables: Record<string, string> = {}
+    versionTemplate.variableList.forEach((variable: any) => {
+      initialVariables[variable.name] = `${variable.name} 값`
+    })
+    editedVariables.value = initialVariables
+    
+    console.log(`버전 ${versionNumber} 템플릿으로 전환됨`)
+  } else {
+    console.warn(`버전 ${versionNumber}의 템플릿 데이터를 찾을 수 없습니다`)
+  }
 }
 
 // 채팅 비활성화 조건 확인
 const isChatDisabled = () => {
-  return remainingCorrections.value <= 0 || isGenerating.value || isModifying.value
+  return remainingCorrections.value <= 0 || isGenerating.value
 }
 
 // 채팅 placeholder 텍스트 결정
 const getChatPlaceholder = () => {
   if (remainingCorrections.value <= 0) {
     return '정정 횟수가 모두 소진되었습니다.'
-  } else if (isModifying.value) {
-    return '사용자 수정 모드입니다. 수정 완료 후 채팅이 가능합니다.'
   } else if (isGenerating.value) {
     return 'AI가 응답을 생성 중입니다...'
   } else {
     return '메시지를 입력하세요...'
   }
+}
+
+// 채팅 자동 스크롤 함수
+const scrollToBottom = () => {
+  nextTick(() => {
+    if (chatHistoryRef.value) {
+      chatHistoryRef.value.scrollTop = chatHistoryRef.value.scrollHeight
+    }
+  })
 }
 </script>
 
@@ -608,12 +795,13 @@ const getChatPlaceholder = () => {
   display: flex;
   gap: 1rem;
   transition: transform 0.3s ease;
-  align-self: center;
-  max-height: 80vh;
+  align-self: flex-start; /* 상단 정렬 */
+  max-height: 80vh; /* 최대 높이 제한 */
   overflow: visible;
   margin-bottom: 1rem;
   width: 100%;
   justify-content: center;
+  align-items: flex-start; /* 자식 요소들을 상단 정렬 */
 }
 
 /* 반려 사이드바가 열렸을 때의 상태 */
@@ -624,10 +812,11 @@ const getChatPlaceholder = () => {
 /* 카카오톡 미리보기 래퍼 */
 .kakao-preview-wrapper {
   flex-shrink: 0;
-  align-self: center;
-  max-height: 80vh;
+  align-self: flex-start; /* 상단 정렬 */
+  max-height: 80vh; /* 최대 높이 제한 */
   overflow-y: auto;
   padding-right: 0.5rem;
+  min-width: 20rem; /* 최소 너비 보장 */
 }
 
 /* 스크롤바 스타일링 */
@@ -654,8 +843,10 @@ const getChatPlaceholder = () => {
   width: 20rem;
   min-width: 20rem;
   max-width: 20rem;
+  max-height: 80vh; /* 카카오 미리보기와 동일한 최대 높이 */
   flex-shrink: 0;
   z-index: 10;
+  align-self: flex-start; /* 상단 정렬 */
 }
 
 /* 변수값 표시 토글 */
@@ -1018,9 +1209,7 @@ const getChatPlaceholder = () => {
 }
 
 /* 공통 버튼 스타일 */
-.btn-modify,
-.btn-submit,
-.btn-reject {
+.btn-submit {
   background-color: #6c757d;
   color: white;
   border: none;
@@ -1029,6 +1218,8 @@ const getChatPlaceholder = () => {
   cursor: pointer;
   font-size: 0.9rem;
   transition: background-color 0.2s ease;
+  position: relative;
+  min-width: 6rem;
 }
 
 /* 제출 버튼 스타일 */
@@ -1037,22 +1228,88 @@ const getChatPlaceholder = () => {
 }
 
 /* 제출 버튼 호버 효과 */
-.btn-submit:hover {
+.btn-submit:hover:not(:disabled) {
   background-color: #218838;
 }
 
-/* 반려 버튼 스타일 */
-.btn-reject {
-  background-color: #dc3545;
+/* 제출 버튼 비활성화 상태 */
+.btn-submit:disabled {
+  background-color: #6c757d;
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 
-/* 반려 버튼 호버 효과 */
-.btn-reject:hover {
-  background-color: #c82333;
+/* 로딩 컨텐츠 */
+.loading-content {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
 }
 
-/* 수정 버튼 호버 효과 */
-.btn-modify:hover {
-  background-color: #5a6268;
+/* 스피너 애니메이션 */
+.spinner {
+  width: 1rem;
+  height: 1rem;
+  border: 0.1rem solid #ffffff40;
+  border-left: 0.1rem solid #ffffff;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+
+/* 수정 버튼 스타일 제거됨 */
+
+/* 변수값 표시 토글 스타일 */
+.variables-toggle {
+  margin-bottom: 1rem;
+  display: flex;
+  justify-content: flex-start;
+}
+
+.toggle-label {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-size: 0.9rem;
+  color: #666;
+  gap: 0.5rem;
+}
+
+.toggle-label input[type="checkbox"] {
+  display: none;
+}
+
+.toggle-slider {
+  position: relative;
+  width: 3rem;
+  height: 1.5rem;
+  background-color: #ccc;
+  border-radius: 1rem;
+  transition: background-color 0.3s ease;
+}
+
+.toggle-slider::before {
+  content: '';
+  position: absolute;
+  top: 0.2rem;
+  left: 0.2rem;
+  width: 1.1rem;
+  height: 1.1rem;
+  background-color: white;
+  border-radius: 50%;
+  transition: transform 0.3s ease;
+}
+
+.toggle-label input[type="checkbox"]:checked + .toggle-slider {
+  background-color: #4caf50;
+}
+
+.toggle-label input[type="checkbox"]:checked + .toggle-slider::before {
+  transform: translateX(1.5rem);
 }
 </style>

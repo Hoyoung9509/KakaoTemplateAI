@@ -31,7 +31,7 @@ from templateEngine.prompts.message_analyzer_prompts import (
     TemplateTitlePromptBuilder
 )
 
-# 환경 변수 로드
+# 현재 폴더의 .env 파일 로드
 load_dotenv()
 
 # OpenAI API 설정
@@ -39,12 +39,13 @@ openai.api_key = os.getenv('OPENAI_API_KEY')
 
 class TemplateRequest(BaseModel):
     """템플릿 생성 요청 모델"""
-    category_main: str                    # 카테고리 대분류
-    category_sub: str                     # 카테고리 소분류
-    type: str                            # 메시지 유형: "BASIC" | "EXTRA_INFO" | "CHANNEL_ADD" | "HYBRID"
-    has_channel_link: bool               # 채널 링크 여부
-    has_extra_info: bool                 # 부가 설명 여부
-    label: Optional[str] = None          # 라벨
+    category_main: str
+    category_sub: str
+    type: str
+    user_text: str  # 사용자 입력 텍스트 추가
+    has_channel_link: bool = False
+    has_extra_info: bool = False
+    label: Optional[str] = None
     use_case: Optional[str] = None
     intent_type: Optional[str] = None
     recipient_scope: Optional[str] = None
@@ -53,13 +54,13 @@ class TemplateRequest(BaseModel):
     section_path: List[str] = []
     source: Optional[str] = None
     source_tag: Optional[str] = None
-    user_text: str                       # 원본 사용자 메시지 (유사도 검색용)
 
 class TemplateResponse(BaseModel):
     """템플릿 생성 응답 모델"""
     template_text: str
     template_title: str
     generation_method: str  # "reference_based", "new_creation"
+    variables_detected: List[str] = []  # 감지된 변수 목록 추가
     reference_template_id: Optional[str] = None
     metadata: Dict[str, Any]
 
@@ -409,12 +410,12 @@ class TemplateGenerator:
                 template_text=template_text,
                 template_title=template_title,
                 generation_method=generation_method,
+                variables_detected=variables_detected,  # 변수를 직접 필드로 포함
                 reference_template_id=reference_template_ids[0] if reference_template_ids else None,
                 metadata={
                     "request_info": request.dict(),
                     "reference_templates": similar_templates,
-                    "generation_flow": "4단계 파이프라인 완료",
-                    "variables_detected": variables_detected  # 메타데이터에 포함
+                    "generation_flow": "4단계 파이프라인 완료"
                 }
             )
             

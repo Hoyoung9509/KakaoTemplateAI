@@ -13,12 +13,6 @@ class ButtonType(str, Enum):
     DELIVERY = "DS"  # 배송조회
 
 
-class ChannelType(str, Enum):
-    """채널 타입 열거형"""
-    ALIMTALK = "alimtalk"
-    FRIENDTALK = "friendtalk"
-
-
 class CategoryType(str, Enum):
     """알림톡 분류 열거형"""
     TRANSACTION = "transaction"  # 거래성
@@ -54,11 +48,10 @@ class Button(BaseModel):
 
 class AlimtalkTemplate(BaseModel):
     """알림톡 템플릿 모델"""
-    template_pk: Optional[int] = Field(None, description="템플릿 Primary Key")
+    # template_pk: Optional[int] = Field(None, description="템플릿 Primary Key")
     template_text : Optional[str] = Field(None, description="생성된 카카오톡 알림톡 템플릿 전체 내용")
     template_title: Optional[str] = Field(None, max_length=50, description="제목")
     variables_detected: Optional[Dict[str, str]] = Field(None, description="변수 목록")
-    channel: ChannelType = Field(..., description="채널 타입")
     buttons: Optional[List[Button]] = Field(None, max_items=5, description="버튼 목록")
     category: Optional[CategoryType] = Field(None, description="분류")
 
@@ -86,11 +79,18 @@ class ValidationRequest(BaseModel):
         template_data = backend_data.get("template", {})
         
         # 백엔드에서 전송하는 구조에 맞게 템플릿 데이터 변환
+        # variableList를 variables 객체로 변환
+        variables_detected = {}
+        if "variableList" in backend_data:
+            for var in backend_data["variableList"]:
+                variables_detected[var["variableKey"]] = var["variableValue"]
+        elif "variables" in template_data:
+            variables_detected = template_data.get("variables", {})
+        
         alimtalk_template = AlimtalkTemplate(
             template_text=template_data.get("body", ""),
             template_title="알림톡 템플릿",
-            variables_detected=template_data.get("variables", {}),
-            channel="alimtalk",
+            variables_detected=variables_detected,
             category=template_data.get("category", "marketing"),
             buttons=[]
         )

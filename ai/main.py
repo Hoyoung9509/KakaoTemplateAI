@@ -1,33 +1,54 @@
 from dotenv import load_dotenv
-# 환경 변수 로드
+import os
+# 환경 변수 로드 - 현재 폴더의 .env 파일 참조
 load_dotenv()
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import List, Optional
+from contextlib import asynccontextmanager
 import os
 from routers import ai_routes
+# 로깅 활성화 - 디버깅용
+import logging
 
-# 모니터링 시스템 임포트
-from monitoring.request_tracking_middleware import RequestTrackingMiddleware
-from monitoring import monitoring_routes
-# 로깅 안되서 넣음
-# import logging
-#
-# logging.basicConfig(
-#     level=logging.DEBUG,  # 또는 INFO
-#     format="%(asctime)s | %(name)s | %(levelname)s | %(message)s",
-#     datefmt="%Y-%m-%d %H:%M:%S"
-# )
-#
-# logger = logging.getLogger(__name__)
-# logger.setLevel(logging.DEBUG)
+logging.basicConfig(
+    level=logging.INFO,  # INFO 레벨로 설정
+    format="%(asctime)s | %(name)s | %(levelname)s | %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S"
+)
+
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # 시작 시 실행
+    try:
+        from routers import alimtalk_routes
+        print(">>main<<")
+        print("🔧 알림톡 검증 서비스 초기화 중...")
+        logger.info("알림톡 검증 서비스 초기화 시작")
+        await alimtalk_routes.validation_service.initialize()
+        print("✅ 알림톡 검증 서비스 초기화 완료!")
+        logger.info("알림톡 검증 서비스 초기화 완료")
+    except Exception as e:
+        print(f"❌ 알림톡 서비스 초기화 실패: {e}")
+        logger.error(f"알림톡 서비스 초기화 실패: {e}")
+        import traceback
+        logger.error(f"상세 오류: {traceback.format_exc()}")
+    
+    yield
+    
+    # 종료 시 실행 (필요한 경우)
+    print("🔄 서비스 종료 중...")
 
 app = FastAPI(
     title="AI Service API",
-    description="FastAPI + ChromaDB + OpenAI + Hugging Face AI 서비스\n\n포함된 서비스:\n- 기본 AI 서비스\n- 알림톡 템플릿 검증 시스템\n- 개발자 모니터링 대시보드",
-    version="1.0.0"
+    description="FastAPI + ChromaDB + OpenAI + Hugging Face AI 서비스\n\n포함된 서비스:\n- 기본 AI 서비스\n- 알림톡 템플릿 검증 시스템",
+    version="1.0.0",
+    lifespan=lifespan
 )
 
 # CORS 설정
@@ -39,38 +60,29 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# 모니터링 미들웨어 추가
-app.add_middleware(RequestTrackingMiddleware)
-
 # 라우터 등록
 app.include_router(ai_routes.router)
-app.include_router(monitoring_routes.router)
 
 # 알림톡 검증 라우터 추가
 try:
     from routers import alimtalk_routes
+    logger.info("알림톡 라우터 모듈 로드 완료")
     app.include_router(alimtalk_routes.router)
     print(">>main<<")
     print("✅ 알림톡 검증 라우터 등록 완료")
+    logger.info("알림톡 검증 라우터 등록 완료")
+    logger.info(f"등록된 라우터 경로: {alimtalk_routes.router.prefix}")
     
-    # 알림톡 서비스 초기화
-    @app.on_event("startup")
-    async def initialize_alimtalk():
-        """알림톡 서비스 초기화"""
-        try:
-            print(">>main<<")
-            print("🔧 알림톡 검증 서비스 초기화 중...")
-            await alimtalk_routes.validation_service.initialize()
-            print("✅ 알림톡 검증 서비스 초기화 완료!")
-        except Exception as e:
-            print(f"❌ 알림톡 서비스 초기화 실패: {e}")
-            
 except ImportError as e:
     print(">>main<<")
     print(f"⚠️ 알림톡 검증 라우터 로드 실패: {e}")
+    logger.error(f"알림톡 검증 라우터 로드 실패: {e}")
 except Exception as e:
     print(">>main<<")
     print(f"❌ 알림톡 검증 라우터 등록 실패: {e}")
+    logger.error(f"알림톡 검증 라우터 등록 실패: {e}")
+    import traceback
+    logger.error(f"상세 오류: {traceback.format_exc()}")
 
 # 템플릿 라우터 추가 (존재하지 않으므로 제거)
 # from routers import template_routes

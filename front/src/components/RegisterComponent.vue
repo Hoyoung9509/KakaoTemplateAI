@@ -56,6 +56,7 @@
         회원가입
       </v-btn>
     </v-form>
+
     
     <!-- 성공 메시지 표시 -->
     <v-alert
@@ -93,12 +94,17 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { authApi } from '@/api'
+import { useRouter } from 'vue-router'
+import { useUserStore } from '@/stores/user'
 
 interface Emits {
   (e: 'switchForm', form: string): void
+  (e: 'loginSuccess'): void
 }
 
 const emit = defineEmits<Emits>()
+const router = useRouter()
+const userStore = useUserStore()
 
 const username = ref('')
 const email = ref('')
@@ -131,16 +137,16 @@ const confirmPasswordRules = [
 
 const handleRegister = async () => {
   if (!isFormValid.value) return
-  
+
   isLoading.value = true
   errorMessage.value = ''
   successMessage.value = ''
-  
+
   try {
     const response = await authApi.signup(username.value, email.value, password.value)
-    
+
     successMessage.value = '회원가입이 완료되었습니다. 로그인해주세요.'
-    
+
     // 성공 후 로그인 폼으로 전환
     setTimeout(() => {
       emit('switchForm', 'login')
@@ -152,6 +158,7 @@ const handleRegister = async () => {
     isLoading.value = false
   }
 }
+
 </script>
 
 <style scoped>

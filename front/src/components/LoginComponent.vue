@@ -37,6 +37,7 @@
         로그인
       </v-btn>
     </v-form>
+
     
     <!-- 에러 메시지 표시 -->
     <v-alert
@@ -103,17 +104,17 @@ const passwordRules = [
 
 const handleLogin = async () => {
   if (!isFormValid.value) return
-  
+
   isLoading.value = true
   errorMessage.value = ''
-  
+
   try {
     const response = await authApi.login(email.value, password.value)
-    
+
     // 랜딩 페이지 showForm 비활성화
     emit('loginSuccess')
 
-    // 전역 유저 상태와 토큰 저장
+    // 전역 유저 상태와 토큰 저장 (이메일 로그인)
     userStore.setUser(
       {
         accountId: response.data.userId,
@@ -122,9 +123,10 @@ const handleLogin = async () => {
       {
         accessToken: response.data.accessToken,
         refreshToken: response.data.refreshToken
-      }
+      },
+      'email' // 일반 이메일 로그인 타입 설정
     )
-    
+
     // 로그인 성공 시 랜딩 페이지로 이동
     router.push('/')
   } catch (error: any) {
@@ -134,6 +136,7 @@ const handleLogin = async () => {
     isLoading.value = false
   }
 }
+
 </script>
 
 <style scoped>
@@ -141,4 +144,5 @@ const handleLogin = async () => {
   max-width: 400px;
   width: 100%;
 }
+
 </style>
